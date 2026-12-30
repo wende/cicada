@@ -694,6 +694,7 @@ class ElixirIndexer(BaseIndexer):
         verbose: bool = False,
         config_path: str | Path | None = None,
         extract_cochange: bool = True,
+        extract_keywords: bool = True,
     ) -> dict:
         """
         Index an Elixir repository (implements BaseIndexer interface).
@@ -712,17 +713,16 @@ class ElixirIndexer(BaseIndexer):
         Returns:
             Dictionary with indexing results
         """
-        # Set verbose flag if specified
-        if verbose:
-            self.verbose = verbose
+        self.verbose = verbose
 
         # Use incremental indexing (respects force flag)
         return self.incremental_index_repository(
             repo_path=str(repo_path),
             output_path=str(output_path),
-            extract_keywords=True,  # Always extract keywords
+            extract_keywords=extract_keywords,
             extract_cochange=extract_cochange,
             force_full=force,
+            verbose=verbose,
         )
 
     def _index_repository_full(
