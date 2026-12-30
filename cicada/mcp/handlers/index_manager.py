@@ -194,7 +194,7 @@ class BackgroundRefreshManager:
                     result = indexer.index_repository(
                         repo_path=str(self.repo_path),
                         output_path=str(self.index_path),
-                        extract_keywords=True,
+                        force=True,
                         verbose=False,
                     )
                 else:

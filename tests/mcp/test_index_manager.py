@@ -684,3 +684,103 @@ class TestIndexManagerStalenessCheck:
         # Result may be None or have staleness info depending on timing
         if result:
             assert "is_stale" in result or "age_str" in result
+
+
+class TestForceRefreshFullRegression:
+    """Regression tests for issue #250: force_refresh(force_full=True)."""
+
+    def test_force_refresh_full_matches_base_indexer_signature(self, tmp_path):
+        """force_refresh(force_full=True) must pass force=True and only BaseIndexer kwargs."""
+        from cicada.parsing.base_indexer import BaseIndexer
+
+        repo_path = tmp_path / "repo"
+        repo_path.mkdir()
+        index_path = tmp_path / "index.json"
+
+        manager = BackgroundRefreshManager(
+            index_manager=MagicMock(),
+            repo_path=repo_path,
+            index_path=index_path,
+            config={},
+        )
+
+        mock_indexer = MagicMock(spec=BaseIndexer)
+        mock_indexer.index_repository.return_value = {
+            "metadata": {"total_modules": 1, "total_functions": 2}
+        }
+
+        with (
+            patch("cicada.languages.LanguageRegistry.get_indexer", return_value=mock_indexer),
+            patch("cicada.setup.detect_project_language", return_value="python"),
+            patch(
+                "cicada.mcp.handlers.index_manager.run_generic_indexing_for_language_indexer",
+                return_value=None,
+            ),
+        ):
+            result = manager.force_refresh(force_full=True)
+
+        assert result["success"] is True, result
+        assert result["mode"] == "full"
+        mock_indexer.index_repository.assert_called_once_with(
+            repo_path=str(repo_path),
+            output_path=str(index_path),
+            force=True,
+            verbose=False,
+        )
+
+    def test_force_refresh_full_real_elixir_indexer_purges_deleted_module(self, tmp_path):
+        """End-to-end: force_refresh(force_full=True) succeeds on ElixirIndexer and removes deleted files."""
+        import json
+
+        from cicada.indexer import ElixirIndexer
+
+        repo_path = tmp_path / "elixir_repo"
+        (repo_path / "lib").mkdir(parents=True)
+        (repo_path / "mix.exs").write_text("defmodule Demo.MixProject do\nend\n")
+        keep_file = repo_path / "lib" / "keep.ex"
+        drop_file = repo_path / "lib" / "drop.ex"
+        keep_file.write_text("defmodule KeepMod do\n  def ok, do: :ok\nend\n")
+        drop_file.write_text("defmodule DropMod do\n  def bye, do: :bye\nend\n")
+
+        index_path = tmp_path / "index.json"
+
+        # Initial index includes both modules
+        indexer = ElixirIndexer(verbose=False)
+        indexer.index_repository(
+            repo_path=str(repo_path),
+            output_path=str(index_path),
+            force=True,
+            verbose=False,
+        )
+        initial_data = json.loads(index_path.read_text())
+        assert "KeepMod" in initial_data["modules"]
+        assert "DropMod" in initial_data["modules"]
+
+        # Delete DropMod's file and run force_refresh(force_full=True)
+        drop_file.unlink()
+
+        manager = BackgroundRefreshManager(
+            index_manager=MagicMock(),
+            repo_path=repo_path,
+            index_path=index_path,
+            config={},
+        )
+
+        with (
+            patch(
+                "cicada.languages.LanguageRegistry.get_indexer",
+                return_value=ElixirIndexer(verbose=False),
+            ),
+            patch("cicada.setup.detect_project_language", return_value="elixir"),
+            patch(
+                "cicada.mcp.handlers.index_manager.run_generic_indexing_for_language_indexer",
+                return_value=None,
+            ),
+        ):
+            result = manager.force_refresh(force_full=True)
+
+        assert result["success"] is True, result
+        assert result["mode"] == "full"
+        rebuilt_data = json.loads(index_path.read_text())
+        assert "KeepMod" in rebuilt_data["modules"]
+        assert "DropMod" not in rebuilt_data["modules"]
